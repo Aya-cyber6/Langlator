@@ -27,14 +27,14 @@ static std::string join(const std::vector<T> &values, const std::string &delim) 
 
 /**
  * LLama resources: context, model, batch and sampler
+ *
+ * Tuned for lower latency on mobile: allow more CPU threads (up to 8 with
+ * minimal headroom), reduce context size to cut KV cache work, and use
+ * smaller batch size to trim per-decode latency.
  */
-constexpr int   N_THREADS_MIN           = 2;
-constexpr int   N_THREADS_MAX           = 4;
-constexpr int   N_THREADS_HEADROOM      = 2;
-
-constexpr int   DEFAULT_CONTEXT_SIZE    = 8192;
+constexpr int   DEFAULT_CONTEXT_SIZE    = 4096;
 constexpr int   OVERFLOW_HEADROOM       = 4;
-constexpr int   BATCH_SIZE              = 512;
+constexpr int   BATCH_SIZE              = 256;
 constexpr float DEFAULT_SAMPLER_TEMP    = 0.3f;
 
 static llama_model                      * g_model;
@@ -81,6 +81,15 @@ Java_com_android_llama_internal_InferenceEngineImpl_load(JNIEnv *env, jobject, j
     return 0;
 }
 
+static int pick_num_threads() {
+    const int n_cores = std::max(1L, sysconf(_SC_NPROCESSORS_ONLN));
+    // Leave a little headroom for the rest of the app but allow wider parallelism for decode
+    int n_threads = n_cores - 1;
+    n_threads = std::max(4, n_threads);   // minimum useful parallelism on big.LITTLE devices
+    n_threads = std::min(8, n_threads);   // avoid oversubscription on typical phones
+    return n_threads;
+}
+
 static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT_CONTEXT_SIZE) {
     if (!model) {
         LOGe("%s: model cannot be null", __func__);
@@ -88,10 +97,8 @@ static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT
     }
 
     // Multi-threading setup
-    const int n_threads = std::max(N_THREADS_MIN, std::min(N_THREADS_MAX,
-                                                     (int) sysconf(_SC_NPROCESSORS_ONLN) -
-                                                     N_THREADS_HEADROOM));
-    LOGi("%s: Using %d threads", __func__, n_threads);
+    const int n_threads = pick_num_threads();
+    LOGi("%s: Using %d threads (cores: %ld)", __func__, n_threads, sysconf(_SC_NPROCESSORS_ONLN));
 
     // Context parameters setup
     llama_context_params ctx_params = llama_context_default_params();

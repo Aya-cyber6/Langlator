@@ -224,7 +224,9 @@ internal class InferenceEngineImpl private constructor(
         _state.value = InferenceEngine.State.Generating
         val n_len = max(message.length / 2, 50)
 
-        val ncur = IntVar(completion_init(message, false, n_len))
+        // Limit the generation window to reduce latency on mobile
+        val cappedNLen = min(n_len, 256)
+        val ncur = IntVar(completion_init(message, false, cappedNLen))
 
         while (ncur.value < n_len && !_cancelGeneration) {
             val token = completion_loop(n_len, ncur) ?: break
